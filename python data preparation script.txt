@@ -1,0 +1,92 @@
+import pandas as pd
+import numpy as np
+
+# 1. Load the raw dataset
+df_prep = pd.read_csv('S&P 500 Stock Prices 2014-2017.csv')
+
+# 2. Compute Medians for specific symbols to impute missing rows
+medians = {}
+for sym in ['VRTX', 'REGN', 'BHF']:
+    medians[sym] = {
+        'open': df_prep[df_prep['symbol'] == sym]['open'].median(),
+        'high': df_prep[df_prep['symbol'] == sym]['high'].median(),
+        'low': df_prep[df_prep['symbol'] == sym]['low'].median()
+    }
+
+# Helper function to clean missing prices and apply known overrides
+def fill_missing_records(row):
+    if not pd.isna(row['open']) and not pd.isna(row['high']) and not pd.isna(row['low']):
+        return row
+
+    sym = row['symbol']
+    date = row['date']
+
+    # Median Imputations
+    if sym == 'VRTX' and date == '5/12/2015':
+        row['open'] = medians['VRTX']['open']
+        row['high'] = medians['VRTX']['high']
+        row['low'] = medians['VRTX']['low']
+    elif sym == 'REGN' and date == '6/9/2015':
+        row['open'] = medians['REGN']['open']
+        row['high'] = medians['REGN']['high']
+        row['low'] = medians['REGN']['low']
+    elif sym == 'BHF' and date == '7/26/2017':
+        row['open'] = medians['BHF']['open']
+        row['high'] = medians['BHF']['high']
+        row['low'] = medians['BHF']['low']
+
+    # Exact Historical Price Overwrites
+    elif sym == 'WRK' and date == '6/26/2015':
+        row['open'], row['high'], row['low'] = 61.97, 62.39, 61.70
+    elif sym == 'DHR' and date == '7/17/2015':
+        row['open'] = 88.34
+    elif sym == 'ES' and date == '7/17/2015':
+        row['open'] = 48.30
+    elif sym == 'O' and date == '7/17/2015':
+        row['open'] = 47.20
+    elif sym == 'DHR' and date == '1/12/2016':
+        row['open'], row['high'], row['low'] = 89.62, 89.62, 87.39
+    elif sym == 'O' and date == '1/12/2016':
+        row['open'], row['high'], row['low'] = 52.52, 52.59, 51.76
+    elif sym == 'UA' and date == '4/7/2016':
+        row['open'], row['high'], row['low'] = 42.09, 42.13, 41.56
+    elif sym == 'FTV' and date == '7/1/2016':
+        row['open'], row['high'], row['low'] = 49.87, 50.00, 48.23
+
+    return row
+
+# Apply the price data cleaning
+df_prep = df_prep.apply(fill_missing_records, axis=1)
+
+# 3. Apply targeted trading volume corrections
+df_prep.loc[(df_prep['symbol'] == 'DHR') & (df_prep['date'] == '1/12/2016'), 'volume'] = 2897740
+df_prep.loc[(df_prep['symbol'] == 'O') & (df_prep['date'] == '1/12/2016'), 'volume'] = 2790000
+df_prep.loc[(df_prep['symbol'] == 'UA') & (df_prep['date'] == '4/7/2016'), 'volume'] = 5958
+df_prep.loc[(df_prep['symbol'] == 'FTV') & (df_prep['date'] == '7/26/2017'), 'volume'] = 1740000
+
+# 4. Correct logical anomalies (High < Low typos)
+df_prep.loc[(df_prep['symbol'] == 'AOS') & (df_prep['date'] == '5/19/2014'), 'high'] = 24.595
+
+# 5. Chronological Sorting by Symbol and parsed Datetime
+df_prep['parsed_date'] = pd.to_datetime(df_prep['date'])
+df_prep = df_prep.sort_values(by=['symbol', 'parsed_date']).reset_index(drop=True)
+df_prep = df_prep.drop(columns=['parsed_date'])
+
+# 6. Feature Engineering
+# A. Extract Date parts
+date_series = pd.to_datetime(df_prep['date'])
+df_prep['year'] = date_series.dt.year
+df_prep['month'] = date_series.dt.month
+df_prep['quarter'] = date_series.dt.quarter
+
+# B. Structural Price & Volatility metrics
+df_prep['daily_price_change'] = df_prep['close'] - df_prep['open']
+df_prep['daily_trading_range'] = df_prep['high'] - df_prep['low']
+
+# C. Sequence-dependent metrics calculated per-symbol
+grouped = df_prep.groupby('symbol')
+df_prep['daily_pct_return'] = grouped['close'].pct_change() * 100
+df_prep['close_10_sma'] = grouped['close'].transform(lambda x: x.rolling(window=10).mean())
+df_prep['close_50_sma'] = grouped['close'].transform(lambda x: x.rolling(window=50).mean())
+
+print("Data Preparation Complete! Shape:", df_prep.shape)
